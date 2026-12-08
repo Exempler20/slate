@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 
 use eframe::egui::{
-    self, Align2, Color32, FontId, Id, Pos2, Rect, Response, Sense, Stroke, Ui, Vec2,
+    self, Align2, Color32, FontId, Id, Pos2, Rect, Response, Sense, Stroke, TextureHandle, Ui, Vec2,
 };
 
 use crate::theme::*;
@@ -339,37 +339,84 @@ pub fn s_mark(painter: &egui::Painter, rect: Rect, color: Color32) {
     }
 }
 
-pub fn star_count(ui: &mut Ui, id: Id, count: Option<u32>) -> Response {
-    let font = FontId::proportional(11.5);
+pub fn star_texture(ctx: &egui::Context) -> TextureHandle {
+    const S: usize = 64;
+    const SS: u32 = 4;
+    let mut pts = [(0.0f32, 0.0f32); 10];
+    for i in 0..10 {
+        let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
+        let r = if i % 2 == 0 { 30.0 } else { 13.2 };
+        pts[i] = (32.0 + a.cos() * r, 32.0 + a.sin() * r);
+    }
+    let inside = |x: f32, y: f32| {
+        let mut hit = false;
+        let mut j = pts.len() - 1;
+        for i in 0..pts.len() {
+            let (xi, yi) = pts[i];
+            let (xj, yj) = pts[j];
+            if ((yi > y) != (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi) {
+                hit = !hit;
+            }
+            j = i;
+        }
+        hit
+    };
+    let mut px = Vec::with_capacity(S * S * 4);
+    for y in 0..S {
+        for x in 0..S {
+            let mut hits = 0u32;
+            for sy in 0..SS {
+                for sx in 0..SS {
+                    let fx = x as f32 + (sx as f32 + 0.5) / SS as f32;
+                    let fy = y as f32 + (sy as f32 + 0.5) / SS as f32;
+                    if inside(fx, fy) {
+                        hits += 1;
+                    }
+                }
+            }
+            let a = (hits as f32 / (SS * SS) as f32 * 255.0).round() as u8;
+            px.extend_from_slice(&[255, 255, 255, a]);
+        }
+    }
+    ctx.load_texture(
+        "slate-star",
+        egui::ColorImage::from_rgba_unmultiplied([S, S], &px),
+        egui::TextureOptions::LINEAR,
+    )
+}
+
+pub fn star_count(
+    ui: &mut Ui,
+    tex: &egui::TextureHandle,
+    id: Id,
+    count: Option<u32>,
+) -> Response {
+    let font = FontId::proportional(12.0);
     let label = count.map(|n| n.to_string()).unwrap_or_default();
     let galley = ui
         .painter()
         .layout_no_wrap(label.clone(), font, Color32::PLACEHOLDER);
-    let gap = if label.is_empty() { 0.0 } else { 5.0 };
-    let width = 26.0 + gap + galley.size().x;
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 26.0), Sense::click());
+    let gap = if label.is_empty() { 0.0 } else { 6.0 };
+    let width = 28.0 + gap + galley.size().x;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 30.0), Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let hov = ui.ctx().animate_bool_with_time(id, resp.hovered(), 0.12);
     let p = ui.painter();
     if hov > 0.01 {
         p.rect_filled(rect, rad(7.0), CARD.gamma_multiply(hov));
     }
-    let c = Pos2::new(rect.left() + 12.0, rect.center().y);
-    let mut pts: Vec<Pos2> = Vec::with_capacity(10);
-    for i in 0..10 {
-        let a = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
-        let r = if i % 2 == 0 { 6.9 } else { 3.0 };
-        pts.push(c + Vec2::new(a.cos() * r, a.sin() * r));
-    }
-    p.add(egui::Shape::convex_polygon(
-        pts,
-        mix(MUTED, ACCENT, hov),
-        egui::Stroke::NONE,
-    ));
+    let c = Pos2::new(rect.left() + 13.0, rect.center().y);
+    let tint = mix(MUTED, ACCENT, hov);
+    p.image(
+        tex.id(),
+        Rect::from_center_size(c, Vec2::splat(20.0)),
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+        tint,
+    );
     if !label.is_empty() {
         p.galley(
             Pos2::new(
-                rect.left() + 26.0 + gap,
+                rect.left() + 28.0 + gap,
                 rect.center().y - galley.size().y / 2.0,
             ),
             galley,

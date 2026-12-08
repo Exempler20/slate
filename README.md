@@ -25,8 +25,10 @@ Slate запускает CS2 через Steam и на время игры при
 
 ## Скриншоты
 
-![Главная](docs/home.png)
-![Настройки](docs/settings.png)
+| Русский | English |
+|---|---|
+| ![Главная](docs/home-ru.png) | ![Home](docs/home-en.png) |
+| ![Настройки](docs/settings-ru.png) | ![Settings](docs/settings-en.png) |
 
 ## Настройки сессии
 

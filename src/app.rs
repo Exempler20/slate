@@ -64,6 +64,7 @@ pub struct App {
     rx: Receiver<Msg>,
     titlebar: bool,
     mark: TextureHandle,
+    star_tex: TextureHandle,
 }
 
 impl App {
@@ -77,14 +78,14 @@ impl App {
         links::spawn_star_fetch(tx.clone());
         let watching = Arc::new(AtomicBool::new(true));
         spawn_watcher(tx.clone(), watching.clone());
-        let mark = cc.egui_ctx.load_texture(
-            "slate-mark",
+        let mark = cc.egui_ctx.load_texture(            "slate-mark",
             egui::ColorImage::from_rgba_unmultiplied(
                 [64, 64],
                 include_bytes!("../assets/icon64.rgba"),
             ),
             egui::TextureOptions::LINEAR,
         );
+        let star_tex = widgets::star_texture(&cc.egui_ctx);
 
         let mut app = Self {
             screen: Screen::Home,
@@ -108,6 +109,7 @@ impl App {
             rx,
             titlebar: false,
             mark,
+            star_tex,
             settings,
         };
         app.refresh_running();
@@ -501,7 +503,12 @@ impl App {
                                 }
                             }
                             ui.add_space(10.0);
-                            let star = widgets::star_count(ui, Id::new("gh-star"), self.stars)
+                            let star = widgets::star_count(
+                                ui,
+                                &self.star_tex,
+                                Id::new("gh-star"),
+                                self.stars,
+                            )
                                 .on_hover_text(t(l, "Поставить звезду", "Star the repository"));
                             if star.clicked() {
                                 links::open(links::STAR);
