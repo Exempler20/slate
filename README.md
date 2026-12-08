@@ -19,6 +19,7 @@ Slate запускает CS2 через Steam и на время игры при
 - Пишет `slate.cfg` рядом с конфигами игры. Твой `autoexec.cfg` не трогается.
 - Снимает оверлеи и захват перед стартом: RTSS, Wallpaper Engine, Game Bar, Discord overlay.
 - Подменяет интро CS2 на короткую заставку Slate. Файлы Valve возвращаются после сессии.
+- В оконном режиме после 3 ч работы ПК обновляет DWM перед запуском.
 - Каждое изменение сначала записывается в базу откатов, потом применяется.
 
 Ничего не остаётся навсегда. Даже если закрыть Slate во время игры, скрытый помощник дождётся выхода из CS2 и вернёт систему сам.
@@ -111,6 +112,7 @@ Slate launches CS2 through Steam and brings Windows into a prepared state for th
 - Writes `slate.cfg` next to the game configs. Your `autoexec.cfg` is never modified.
 - Clears overlays and capture tools before launch: RTSS, Wallpaper Engine, Game Bar, Discord overlay.
 - Swaps the CS2 intro for a short Slate clip. Valve files return after the session.
+- In windowed mode, after 3 h of uptime, refreshes DWM before launch.
 - Every change is recorded before it is applied.
 
 Nothing is permanent. If Slate is closed mid-session, a small helper waits for CS2 to exit and restores the system on its own.

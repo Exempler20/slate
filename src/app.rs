@@ -286,6 +286,18 @@ impl App {
             return;
         };
 
+        // Windowed mode goes through DWM. After a long uptime the compositor
+        // can hold extra frames; drop it before the game opens, never during.
+        if self.settings.auto_dwm && self.windowed() && tweaks::uptime_secs() >= 3 * 3600 {
+            match tweaks::refresh_dwm() {
+                Ok(()) => {
+                    std::thread::sleep(Duration::from_millis(800));
+                    self.push_log("dwm refreshed before launch".to_string());
+                }
+                Err(e) => self.push_log(format!("dwm refresh: {}", e)),
+            }
+        }
+
         self.apply_tweaks();
         if self.windowed() {
             self.push_log("windowed mode: fullscreen optimization stays on".to_string());
@@ -677,8 +689,16 @@ impl App {
                             uptime_text(uptime, l),
                             t(
                                 l,
-                                "В оконном режиме композитор копит задержку ввода. Перезапуск DWM сбрасывает её.",
-                                "In windowed mode the compositor accumulates input latency. Restarting DWM clears it."
+                                if self.settings.auto_dwm {
+                                    "В оконном режиме композитор копит задержку ввода. Slate обновит DWM перед запуском."
+                                } else {
+                                    "В оконном режиме композитор копит задержку ввода. Перезапуск DWM сбрасывает её."
+                                },
+                                if self.settings.auto_dwm {
+                                    "In windowed mode the compositor accumulates input latency. Slate refreshes DWM before launch."
+                                } else {
+                                    "In windowed mode the compositor accumulates input latency. Restarting DWM clears it."
+                                }
                             )
                         ))
                         .font(FontId::proportional(11.5))
@@ -928,6 +948,23 @@ impl App {
             ) && windowed != self.settings.windowed
             {
                 self.settings.windowed = windowed;
+                self.save();
+            }
+            widgets::hairline(ui);
+            let mut auto_dwm = self.settings.auto_dwm;
+            if toggle_line(
+                ui,
+                Id::new("set-autodwm"),
+                t(l, "Обновлять DWM перед запуском", "Refresh DWM before launch"),
+                t(
+                    l,
+                    "В оконном режиме после 3 ч работы ПК сбрасывает накопленную задержку композитора.",
+                    "In windowed mode, after 3 h of uptime, clears accumulated compositor latency.",
+                ),
+                &mut auto_dwm,
+            ) && auto_dwm != self.settings.auto_dwm
+            {
+                self.settings.auto_dwm = auto_dwm;
                 self.save();
             }
         });

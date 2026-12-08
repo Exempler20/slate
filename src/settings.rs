@@ -11,6 +11,7 @@ pub struct Settings {
     pub off: Vec<String>,
     pub intro: bool,
     pub windowed: bool,
+    pub auto_dwm: bool,
 }
 
 impl Default for Settings {
@@ -23,6 +24,7 @@ impl Default for Settings {
             off: vec!["hags".to_string()],
             intro: true,
             windowed: false,
+            auto_dwm: true,
         }
     }
 }
@@ -62,6 +64,7 @@ impl Settings {
                 "close" => s.close_apps = parse_bool(v),
                 "intro" => s.intro = parse_bool(v),
                 "windowed" => s.windowed = parse_bool(v),
+                "autodwm" => s.auto_dwm = parse_bool(v),
                 "off" => {
                     s.off = v
                         .split('|')
@@ -78,7 +81,7 @@ impl Settings {
     pub fn save(&self) {
         let _ = fs::create_dir_all(dir());
         let text = format!(
-            "lang={}\nask={}\nrevert={}\nclose={}\noff={}\nintro={}\nwindowed={}\n",
+            "lang={}\nask={}\nrevert={}\nclose={}\noff={}\nintro={}\nwindowed={}\nautodwm={}\n",
             match self.lang {
                 Lang::Ru => "ru",
                 Lang::En => "en",
@@ -89,6 +92,7 @@ impl Settings {
             self.off.join("|"),
             self.intro as u8,
             self.windowed as u8,
+            self.auto_dwm as u8,
         );
         let _ = fs::write(file(), text);
     }
