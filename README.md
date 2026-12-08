@@ -39,9 +39,6 @@ Slate запускает CS2 через Steam и на время игры при
 | Фон в игре | `engine_no_focus_sleep 0` | `slate.cfg` |
 | Лимит FPS | `fps_max 0` | `slate.cfg` |
 | NVIDIA Reflex | `r_low_latency 2` | `slate.cfg` |
-| Урон над целью | выключено | настройки |
-| График сети и потерь | выключено | настройки |
-| FPS и время сервера | выключено | настройки |
 
 ## Системные твики
 
@@ -127,9 +124,6 @@ Nothing is permanent. If Slate is closed mid-session, a small helper waits for C
 | Background sleep | `engine_no_focus_sleep 0` | `slate.cfg` |
 | FPS limit | `fps_max 0` | `slate.cfg` |
 | NVIDIA Reflex | `r_low_latency 2` | `slate.cfg` |
-| Damage numbers | off | settings |
-| Net and loss graph | off | settings |
-| FPS and server time | off | settings |
 
 ### System tweaks
 

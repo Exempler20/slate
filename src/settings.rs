@@ -9,9 +9,6 @@ pub struct Settings {
     pub auto_revert: bool,
     pub close_apps: bool,
     pub off: Vec<String>,
-    pub show_damage: bool,
-    pub show_net: bool,
-    pub show_fps: bool,
     pub intro: bool,
     pub windowed: bool,
 }
@@ -24,9 +21,6 @@ impl Default for Settings {
             auto_revert: true,
             close_apps: true,
             off: vec!["hags".to_string()],
-            show_damage: false,
-            show_net: false,
-            show_fps: false,
             intro: true,
             windowed: false,
         }
@@ -66,9 +60,6 @@ impl Settings {
                 "ask" => s.ask_launch = parse_bool(v),
                 "revert" => s.auto_revert = parse_bool(v),
                 "close" => s.close_apps = parse_bool(v),
-                "dmg" => s.show_damage = parse_bool(v),
-                "net" => s.show_net = parse_bool(v),
-                "fps" => s.show_fps = parse_bool(v),
                 "intro" => s.intro = parse_bool(v),
                 "windowed" => s.windowed = parse_bool(v),
                 "off" => {
@@ -87,7 +78,7 @@ impl Settings {
     pub fn save(&self) {
         let _ = fs::create_dir_all(dir());
         let text = format!(
-            "lang={}\nask={}\nrevert={}\nclose={}\noff={}\ndmg={}\nnet={}\nfps={}\nintro={}\nwindowed={}\n",
+            "lang={}\nask={}\nrevert={}\nclose={}\noff={}\nintro={}\nwindowed={}\n",
             match self.lang {
                 Lang::Ru => "ru",
                 Lang::En => "en",
@@ -96,9 +87,6 @@ impl Settings {
             self.auto_revert as u8,
             self.close_apps as u8,
             self.off.join("|"),
-            self.show_damage as u8,
-            self.show_net as u8,
-            self.show_fps as u8,
             self.intro as u8,
             self.windowed as u8,
         );

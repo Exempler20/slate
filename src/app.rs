@@ -246,7 +246,7 @@ impl App {
     /// Session config. Written next to the user's own cfg files and removed
     /// when the game closes; nothing here changes visuals or graphics quality.
     fn cfg_text(&self) -> String {
-        let mut text = String::from(
+        let text = String::from(
             "// slate - written for this session\n\
              fps_max 0\n\
              r_low_latency 2\n\
@@ -254,18 +254,6 @@ impl App {
              engine_low_latency_sleep_after_client_tick true\n\
              cl_net_buffer_ticks 0\n",
         );
-        if self.settings.show_damage {
-            text.push_str("cl_ent_show_damage 1\n");
-        }
-        if self.settings.show_net {
-            text.push_str(
-                "cl_hud_telemetry_net_quality_graph_show 1\n\
-                 cl_hud_telemetry_net_misdelivery_show 1\n",
-            );
-        }
-        if self.settings.show_fps {
-            text.push_str("cl_showfps 3\n");
-        }
         text
     }
 
@@ -960,60 +948,6 @@ impl App {
             ) && intro_on != self.settings.intro
             {
                 self.settings.intro = intro_on;
-                self.save();
-            }
-        });
-
-        widgets::section(ui, t(l, "Метрики в игре", "In-game meters"));
-        card(ui, |ui| {
-            let mut dmg = self.settings.show_damage;
-            if toggle_line(
-                ui,
-                Id::new("set-dmg"),
-                t(l, "Цифры урона над целью", "Damage numbers over the target"),
-                t(
-                    l,
-                    "cl_ent_show_damage. Сколько урона дошло.",
-                    "cl_ent_show_damage. How much damage landed.",
-                ),
-                &mut dmg,
-            ) && dmg != self.settings.show_damage
-            {
-                self.settings.show_damage = dmg;
-                self.save();
-            }
-            widgets::hairline(ui);
-            let mut net = self.settings.show_net;
-            if toggle_line(
-                ui,
-                Id::new("set-net"),
-                t(l, "График сети и потерь", "Network and loss graph"),
-                t(
-                    l,
-                    "Видно, опаздывают ли команды до сервера.",
-                    "Shows if your commands reach the server late.",
-                ),
-                &mut net,
-            ) && net != self.settings.show_net
-            {
-                self.settings.show_net = net;
-                self.save();
-            }
-            widgets::hairline(ui);
-            let mut fps = self.settings.show_fps;
-            if toggle_line(
-                ui,
-                Id::new("set-fps"),
-                t(l, "FPS и серверное время", "FPS and server time"),
-                t(
-                    l,
-                    "cl_showfps 3. Кадры и задержка сервера.",
-                    "cl_showfps 3. Frames and server latency.",
-                ),
-                &mut fps,
-            ) && fps != self.settings.show_fps
-            {
-                self.settings.show_fps = fps;
                 self.save();
             }
         });
