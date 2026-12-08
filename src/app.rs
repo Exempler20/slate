@@ -39,6 +39,7 @@ enum Screen {
 enum Modal {
     Launch,
     Restore,
+    Dwm,
 }
 
 pub struct App {
@@ -145,6 +146,18 @@ impl App {
         self.settings.lang
     }
 
+    /// True when the game is set to windowed or borderless. The fullscreen
+    /// optimization tweak only helps exclusive fullscreen; in windowed mode
+    /// it forces the slow compositor path.
+    fn windowed(&self) -> bool {
+        self.settings.windowed
+            || self
+                .cs2
+                .as_deref()
+                .map(steam::is_windowed)
+                .unwrap_or(false)
+    }
+
     fn save(&self) {
         self.settings.save();
     }
@@ -168,10 +181,12 @@ impl App {
     }
 
     fn armed(&self) -> Vec<TweakId> {
+        let windowed = self.windowed();
         tweaks::ALL
             .iter()
             .copied()
             .filter(|id| !self.settings.off.iter().any(|k| k == id.key()))
+            .filter(|id| !(windowed && *id == TweakId::FullscreenOpt))
             .collect()
     }
 
@@ -234,6 +249,7 @@ impl App {
         let mut text = String::from(
             "// slate - written for this session\n\
              fps_max 0\n\
+             r_low_latency 2\n\
              engine_no_focus_sleep 0\n\
              engine_low_latency_sleep_after_client_tick true\n\
              cl_net_buffer_ticks 0\n",
@@ -283,6 +299,9 @@ impl App {
         };
 
         self.apply_tweaks();
+        if self.windowed() {
+            self.push_log("windowed mode: fullscreen optimization stays on".to_string());
+        }
 
         if let Err(e) = steam::write_cfg(&cs2, &self.cfg_text()) {
             self.push_log(format!("config: {}", e));
@@ -644,6 +663,55 @@ impl App {
             }
         });
 
+        let uptime = tweaks::uptime_secs();
+        if self.windowed() && uptime >= 3 * 3600 && !self.in_game {
+            egui::Frame::none()
+                .fill(INSET)
+                .rounding(theme::rad(10.0))
+                .stroke(Stroke::new(1.0_f32, mix(STROKE, RED, 0.35)))
+                .inner_margin(theme::pad2(16.0, 12.0))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        widgets::dot(ui, RED, 8.0);
+                        ui.add_space(2.0);
+                        ui.label(
+                            RichText::new(t(l, "Долгая сессия Windows", "Long Windows session"))
+                                .font(FontId::proportional(12.5))
+                                .color(TEXT),
+                        );
+                    });
+                    ui.add_space(6.0);
+                    ui.label(
+                        RichText::new(format!(
+                            "{} {}. {}",
+                            t(l, "ПК работает", "PC uptime"),
+                            uptime_text(uptime, l),
+                            t(
+                                l,
+                                "В оконном режиме композитор копит задержку ввода. Перезапуск DWM сбрасывает её.",
+                                "In windowed mode the compositor accumulates input latency. Restarting DWM clears it."
+                            )
+                        ))
+                        .font(FontId::proportional(11.5))
+                        .color(MUTED),
+                    );
+                    ui.add_space(10.0);
+                    if widgets::button(
+                        ui,
+                        t(l, "Перезапустить DWM", "Restart DWM"),
+                        Btn::Ghost,
+                        true,
+                        0.0,
+                    )
+                    .clicked()
+                    {
+                        self.modal = Some(Modal::Dwm);
+                    }
+                });
+            ui.add_space(12.0);
+        }
+
         if self.backup && !self.in_game {
             egui::Frame::none()
                 .fill(INSET)
@@ -855,6 +923,23 @@ impl App {
             ) && close != self.settings.close_apps
             {
                 self.settings.close_apps = close;
+                self.save();
+            }
+            widgets::hairline(ui);
+            let mut windowed = self.settings.windowed;
+            if toggle_line(
+                ui,
+                Id::new("set-windowed"),
+                t(l, "Играю в оконном режиме", "I play in windowed mode"),
+                t(
+                    l,
+                    "Slate не отключает оптимизацию полного экрана и включает Reflex Boost.",
+                    "Slate keeps fullscreen optimization on and enables Reflex Boost.",
+                ),
+                &mut windowed,
+            ) && windowed != self.settings.windowed
+            {
+                self.settings.windowed = windowed;
                 self.save();
             }
         });
@@ -1096,6 +1181,17 @@ impl App {
                     )
                 ),
             ),
+            Modal::Dwm => (
+                t(l, "Перезапустить DWM?", "Restart DWM?"),
+                format!(
+                    "{}\n",
+                    t(
+                        l,
+                        "Экран мигнёт на секунду. Открытые окна останутся на месте.",
+                        "The screen flickers for a second. Open windows stay in place."
+                    )
+                ),
+            ),
         };
 
         egui::Area::new(Id::new("slate-modal"))
@@ -1131,10 +1227,10 @@ impl App {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if widgets::button(
                             ui,
-                            if modal == Modal::Launch {
-                                t(l, "Начать", "Start")
-                            } else {
-                                t(l, "Вернуть", "Restore")
+                            match modal {
+                                Modal::Launch => t(l, "Начать", "Start"),
+                                Modal::Restore => t(l, "Вернуть", "Restore"),
+                                Modal::Dwm => t(l, "Перезапустить", "Restart"),
                             },
                             Btn::Primary,
                             true,
@@ -1168,6 +1264,17 @@ impl App {
             match modal {
                 Modal::Launch => self.start_session(),
                 Modal::Restore => self.restore_session(),
+                Modal::Dwm => match tweaks::refresh_dwm() {
+                    Ok(()) => self.toast(t(l, "DWM перезапущен", "DWM restarted"), false),
+                    Err(e) => self.toast(
+                        format!(
+                            "{}: {}",
+                            t(l, "Не удалось перезапустить DWM", "Could not restart DWM"),
+                            e
+                        ),
+                        true,
+                    ),
+                },
             }
         }
     }
@@ -1306,6 +1413,15 @@ fn spawn_watcher(tx: Sender<Msg>, flag: Arc<AtomicBool>) {
             std::thread::sleep(Duration::from_millis(1600));
         }
     });
+}
+
+fn uptime_text(total: u64, l: Lang) -> String {
+    let h = total / 3600;
+    let m = (total % 3600) / 60;
+    match l {
+        Lang::Ru => format!("{} ч {} мин", h, m),
+        Lang::En => format!("{} h {} min", h, m),
+    }
 }
 
 fn card(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
@@ -1481,8 +1597,8 @@ fn tweak_desc(l: Lang, id: TweakId) -> &'static str {
         ),
         TweakId::FullscreenOpt => t(
             l,
-            "Снимает оптимизацию полного экрана с cs2.exe, включая оконный режим.",
-            "Removes the fullscreen optimization from cs2.exe, windowed mode included.",
+            "Только для полного экрана. В оконном режиме Slate её не применяет.",
+            "Exclusive fullscreen only. Slate skips it in windowed mode.",
         ),
         TweakId::GpuPrefs => t(
             l,

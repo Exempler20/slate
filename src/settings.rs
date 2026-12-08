@@ -13,6 +13,7 @@ pub struct Settings {
     pub show_net: bool,
     pub show_fps: bool,
     pub intro: bool,
+    pub windowed: bool,
 }
 
 impl Default for Settings {
@@ -27,6 +28,7 @@ impl Default for Settings {
             show_net: false,
             show_fps: false,
             intro: true,
+            windowed: false,
         }
     }
 }
@@ -68,6 +70,7 @@ impl Settings {
                 "net" => s.show_net = parse_bool(v),
                 "fps" => s.show_fps = parse_bool(v),
                 "intro" => s.intro = parse_bool(v),
+                "windowed" => s.windowed = parse_bool(v),
                 "off" => {
                     s.off = v
                         .split('|')
@@ -84,7 +87,7 @@ impl Settings {
     pub fn save(&self) {
         let _ = fs::create_dir_all(dir());
         let text = format!(
-            "lang={}\nask={}\nrevert={}\nclose={}\noff={}\ndmg={}\nnet={}\nfps={}\nintro={}\n",
+            "lang={}\nask={}\nrevert={}\nclose={}\noff={}\ndmg={}\nnet={}\nfps={}\nintro={}\nwindowed={}\n",
             match self.lang {
                 Lang::Ru => "ru",
                 Lang::En => "en",
@@ -97,6 +100,7 @@ impl Settings {
             self.show_net as u8,
             self.show_fps as u8,
             self.intro as u8,
+            self.windowed as u8,
         );
         let _ = fs::write(file(), text);
     }

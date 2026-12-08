@@ -38,6 +38,7 @@ Slate запускает CS2 через Steam и на время игры при
 | Буфер сети | `cl_net_buffer_ticks 0` | `slate.cfg` |
 | Фон в игре | `engine_no_focus_sleep 0` | `slate.cfg` |
 | Лимит FPS | `fps_max 0` | `slate.cfg` |
+| NVIDIA Reflex | `r_low_latency 2` | `slate.cfg` |
 | Урон над целью | выключено | настройки |
 | График сети и потерь | выключено | настройки |
 | FPS и время сервера | выключено | настройки |
@@ -51,7 +52,7 @@ Slate запускает CS2 через Steam и на время игры при
 | MMCSS без резерва CPU | `SystemResponsiveness 10` |
 | Квант CPU | `Win32PrioritySeparation 26` |
 | Задача Games | `Scheduling Category High` |
-| Оптимизация полного экрана | снята для `cs2.exe` |
+| Оптимизация полного экрана | снята только в полноэкранном режиме |
 | GPU preference | дискретная карта и flip model |
 | Ускорение мыши | выключено |
 | HAGS | включён, нужна перезагрузка |
@@ -125,6 +126,7 @@ Nothing is permanent. If Slate is closed mid-session, a small helper waits for C
 | Net buffer | `cl_net_buffer_ticks 0` | `slate.cfg` |
 | Background sleep | `engine_no_focus_sleep 0` | `slate.cfg` |
 | FPS limit | `fps_max 0` | `slate.cfg` |
+| NVIDIA Reflex | `r_low_latency 2` | `slate.cfg` |
 | Damage numbers | off | settings |
 | Net and loss graph | off | settings |
 | FPS and server time | off | settings |
@@ -138,7 +140,7 @@ Nothing is permanent. If Slate is closed mid-session, a small helper waits for C
 | MMCSS reservation | `SystemResponsiveness 10` |
 | CPU quantum | `Win32PrioritySeparation 26` |
 | Games task | `Scheduling Category High` |
-| Fullscreen optimization | removed for `cs2.exe` |
+| Fullscreen optimization | removed in exclusive fullscreen only |
 | GPU preference | discrete adapter and flip model |
 | Mouse acceleration | off |
 | HAGS | on, reboot required |

@@ -458,6 +458,32 @@ extern "system" {
     fn timeBeginPeriod(period: u32) -> u32;
 }
 
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetTickCount64() -> u64;
+}
+
+/// Milliseconds since Windows booted. A long uptime is what makes the
+/// windowed compositor drift on some machines.
+pub fn uptime_secs() -> u64 {
+    unsafe { GetTickCount64() / 1000 }
+}
+
+/// Restarts the desktop compositor. Windows starts it again on its own.
+/// Open windows survive; the screen flickers once.
+pub fn refresh_dwm() -> Result<(), String> {
+    let out = Command::new("taskkill")
+        .args(["/F", "/IM", "dwm.exe"])
+        .creation_flags(0x0800_0000)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+    }
+}
+
 /// Raises the system timer to 1 ms for the lifetime of the process.
 /// Windows 10 2004+ honours this per-process, Windows 11 keeps the finer tick for the session.
 pub fn timer_resolution_on() {

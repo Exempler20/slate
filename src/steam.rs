@@ -89,6 +89,48 @@ pub fn localconfig_path() -> Option<PathBuf> {
     best.map(|(_, p)| p)
 }
 
+/// CS2 writes its display mode into the active account's video config.
+/// `1` is exclusive fullscreen, anything else is windowed or borderless.
+pub fn video_config_path() -> Option<PathBuf> {
+    if let Some(local) = localconfig_path() {
+        if let Some(user) = local.parent().and_then(|p| p.parent()) {
+            let p = user.join("730\\local\\cfg\\cs2_video.txt");
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    let root = steam_root()?;
+    let userdata = root.join("userdata");
+    let mut best: Option<(SystemTime, PathBuf)> = None;
+    for entry in fs::read_dir(userdata).ok()?.flatten() {
+        let p = entry.path().join("730\\local\\cfg\\cs2_video.txt");
+        if let Ok(meta) = fs::metadata(&p) {
+            if let Ok(modified) = meta.modified() {
+                if best.as_ref().map(|(t, _)| modified > *t).unwrap_or(true) {
+                    best = Some((modified, p));
+                }
+            }
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+pub fn is_windowed(_cs2: &Path) -> bool {
+    let Some(path) = video_config_path() else {
+        return false;
+    };
+    let Ok(text) = fs::read_to_string(path) else {
+        return false;
+    };
+    let mode = text
+        .lines()
+        .find(|l| l.contains("\"setting.fullscreen\""))
+        .and_then(|l| l.split('"').nth(3))
+        .unwrap_or("1");
+    mode.trim() != "1"
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum K {
     Str,
