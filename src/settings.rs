@@ -78,8 +78,10 @@ impl Settings {
         s
     }
 
-    pub fn save(&self) {
-        let _ = fs::create_dir_all(dir());
+    pub fn save(&self) -> bool {
+        if fs::create_dir_all(dir()).is_err() {
+            return false;
+        }
         let text = format!(
             "lang={}\nask={}\nrevert={}\nclose={}\noff={}\nintro={}\nwindowed={}\nautodwm={}\n",
             match self.lang {
@@ -94,6 +96,11 @@ impl Settings {
             self.windowed as u8,
             self.auto_dwm as u8,
         );
-        let _ = fs::write(file(), text);
+        // Write-then-rename: a crash mid-save can never truncate the live file.
+        let tmp = dir().join("settings.ini.tmp");
+        if fs::write(&tmp, text).is_err() {
+            return false;
+        }
+        fs::rename(&tmp, file()).is_ok()
     }
 }

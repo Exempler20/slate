@@ -196,13 +196,13 @@ pub fn pid_of(image: &str) -> Option<u32> {
         .map(|(_, pid)| pid)
 }
 
-fn kill(pid: u32, force: bool) {
+fn kill(pid: u32, force: bool) -> bool {
     let mut c = Command::new("taskkill");
     c.args(["/PID", &pid.to_string()]);
     if force {
         c.args(["/F", "/T"]);
     }
-    let _ = c.creation_flags(CREATE_NO_WINDOW).status();
+    matches!(c.creation_flags(CREATE_NO_WINDOW).status(), Ok(s) if s.success())
 }
 
 fn alive(pid: u32) -> bool {
@@ -237,19 +237,32 @@ pub fn running_pid(image: &str) -> Option<u32> {
 /// Polite close first, hard terminate only for survivors.
 pub fn close_apps(apps: Vec<(String, u32)>, tx: Sender<Msg>) {
     thread::spawn(move || {
-        for (_, pid) in &apps {
-            kill(*pid, false);
+        // Revalidate name+pid against a fresh snapshot before every kill:
+        // PIDs from the UI list may already belong to another process.
+        let still_there = |name: &str, pid: u32| {
+            tasklist()
+                .iter()
+                .any(|(n, p)| n.eq_ignore_ascii_case(name) && *p == pid)
+        };
+        for (name, pid) in &apps {
+            if still_there(name, *pid) {
+                kill(*pid, false);
+            }
         }
         thread::sleep(Duration::from_millis(900));
         let mut forced = 0usize;
-        let mut left = Vec::new();
         for (name, pid) in &apps {
-            if alive(*pid) {
+            if still_there(name, *pid) {
                 kill(*pid, true);
                 forced += 1;
-                if alive(*pid) {
-                    left.push(name.clone());
-                }
+            }
+        }
+        // Let terminated trees actually tear down before judging survivors.
+        thread::sleep(Duration::from_millis(300));
+        let mut left = Vec::new();
+        for (name, pid) in &apps {
+            if still_there(name, *pid) {
+                left.push(name.clone());
             }
         }
         let total = apps.len();

@@ -66,6 +66,9 @@ pub struct App {
     titlebar: bool,
     mark: TextureHandle,
     star_tex: TextureHandle,
+    /// CS2's own video.txt says windowed; refreshed with the process scan
+    /// instead of re-reading the filesystem on every frame.
+    fs_windowed: bool,
 }
 
 impl App {
@@ -87,6 +90,7 @@ impl App {
             egui::TextureOptions::LINEAR,
         );
         let star_tex = widgets::star_texture(&cc.egui_ctx);
+        let fs_windowed = cs2.as_deref().map(steam::is_windowed).unwrap_or(false);
 
         let mut app = Self {
             screen: Screen::Home,
@@ -98,7 +102,9 @@ impl App {
             applied: Vec::new(),
             backup: store::has_backup(),
             running: Vec::new(),
-            last_scan: Instant::now() - Duration::from_secs(60),
+            last_scan: Instant::now()
+                .checked_sub(Duration::from_secs(60))
+                .unwrap_or_else(Instant::now),
             stars: None,
             stars_at: Some(Instant::now()),
             log: Vec::new(),
@@ -111,6 +117,7 @@ impl App {
             titlebar: false,
             mark,
             star_tex,
+            fs_windowed,
             settings,
         };
         app.refresh_running();
@@ -121,6 +128,9 @@ impl App {
                 tweaks::cleanup_power_scheme();
             }
             intro::restore_any();
+            if let Some(cs2) = app.cs2.clone() {
+                steam::remove_cfg(&cs2);
+            }
             app.backup = store::has_backup();
             app.push_log(t(
                 app.settings.lang,
@@ -150,16 +160,13 @@ impl App {
     /// optimization tweak only helps exclusive fullscreen; in windowed mode
     /// it forces the slow compositor path.
     fn windowed(&self) -> bool {
-        self.settings.windowed
-            || self
-                .cs2
-                .as_deref()
-                .map(steam::is_windowed)
-                .unwrap_or(false)
+        self.settings.windowed || self.fs_windowed
     }
 
-    fn save(&self) {
-        self.settings.save();
+    fn save(&mut self) {
+        if !self.settings.save() {
+            self.push_log("settings save failed".to_string());
+        }
     }
 
     fn push_log(&mut self, s: impl Into<String>) {
@@ -178,6 +185,19 @@ impl App {
     fn refresh_running(&mut self) {
         self.running = processes::running();
         self.last_scan = Instant::now();
+        // Pick up a Steam/CS2 install that appeared after launch, and keep
+        // the windowed flag in sync without per-frame filesystem reads.
+        if self.cs2.is_none() {
+            self.cs2 = steam::cs2_exe();
+        }
+        if self.steam.is_none() {
+            self.steam = steam::steam_root();
+        }
+        self.fs_windowed = self
+            .cs2
+            .as_deref()
+            .map(steam::is_windowed)
+            .unwrap_or(false);
     }
 
     fn armed(&self) -> Vec<TweakId> {
@@ -246,15 +266,14 @@ impl App {
     /// Session config. Written next to the user's own cfg files and removed
     /// when the game closes; nothing here changes visuals or graphics quality.
     fn cfg_text(&self) -> String {
-        let text = String::from(
+        String::from(
             "// slate - written for this session\n\
              fps_max 0\n\
              r_low_latency 2\n\
              engine_no_focus_sleep 0\n\
              engine_low_latency_sleep_after_client_tick true\n\
              cl_net_buffer_ticks 0\n",
-        );
-        text
+        )
     }
 
     fn apply_tweaks(&mut self) {
@@ -285,17 +304,18 @@ impl App {
         let Some(cs2) = self.cs2.clone() else {
             return;
         };
+        // Stale modal / double click must never launch Steam twice.
+        if self.in_game || self.launching_at.is_some() {
+            return;
+        }
 
         // Windowed mode goes through DWM. After a long uptime the compositor
         // can hold extra frames; drop it before the game opens, never during.
+        // Off the UI thread: taskkill plus a settle wait would freeze the
+        // window, and Steam takes seconds to open the game anyway.
         if self.settings.auto_dwm && self.windowed() && tweaks::uptime_secs() >= 3 * 3600 {
-            match tweaks::refresh_dwm() {
-                Ok(()) => {
-                    std::thread::sleep(Duration::from_millis(800));
-                    self.push_log("dwm refreshed before launch".to_string());
-                }
-                Err(e) => self.push_log(format!("dwm refresh: {}", e)),
-            }
+            tweaks::refresh_dwm_async();
+            self.push_log("dwm refresh requested before launch".to_string());
         }
 
         self.apply_tweaks();
@@ -435,7 +455,23 @@ impl App {
                     self.in_game = false;
                     self.launching_at = None;
                     self.push_log("cs2.exe closed".to_string());
-                    if self.settings.auto_revert && (!self.applied.is_empty() || self.backup) {
+                    // cfg/intro on disk count too: if every tweak failed to
+                    // stick there is no backup, but slate.cfg may still sit
+                    // in the game folder.
+                    let cfg_there = self
+                        .cs2
+                        .as_deref()
+                        .and_then(steam::cfg_path)
+                        .map(|p| p.exists())
+                        .unwrap_or(false);
+                    let intro_there = self
+                        .cs2
+                        .as_deref()
+                        .map(intro::installed)
+                        .unwrap_or(false);
+                    if self.settings.auto_revert
+                        && (!self.applied.is_empty() || self.backup || cfg_there || intro_there)
+                    {
                         self.restore_session();
                     } else {
                         self.refresh_running();
@@ -664,7 +700,7 @@ impl App {
         });
 
         let uptime = tweaks::uptime_secs();
-        if self.windowed() && uptime >= 3 * 3600 && !self.in_game {
+        if self.windowed() && uptime >= 3 * 3600 && !self.in_game && !self.is_busy() {
             egui::Frame::none()
                 .fill(INSET)
                 .rounding(theme::rad(10.0))
@@ -1033,7 +1069,7 @@ impl App {
                     ui,
                     t(l, "Вернуть систему", "Restore system"),
                     Btn::Ghost,
-                    !self.backup,
+                    self.backup,
                     0.0,
                 )
                 .clicked()
@@ -1235,17 +1271,26 @@ impl App {
             match modal {
                 Modal::Launch => self.start_session(),
                 Modal::Restore => self.restore_session(),
-                Modal::Dwm => match tweaks::refresh_dwm() {
-                    Ok(()) => self.toast(t(l, "DWM перезапущен", "DWM restarted"), false),
-                    Err(e) => self.toast(
-                        format!(
-                            "{}: {}",
-                            t(l, "Не удалось перезапустить DWM", "Could not restart DWM"),
-                            e
-                        ),
-                        true,
-                    ),
-                },
+                Modal::Dwm => {
+                    if self.in_game || self.launching_at.is_some() {
+                        self.toast(
+                            t(l, "Игра уже запущена", "Game is already running"),
+                            true,
+                        );
+                    } else {
+                        match tweaks::refresh_dwm() {
+                            Ok(()) => self.toast(t(l, "DWM перезапущен", "DWM restarted"), false),
+                            Err(e) => self.toast(
+                                format!(
+                                    "{}: {}",
+                                    t(l, "Не удалось перезапустить DWM", "Could not restart DWM"),
+                                    e
+                                ),
+                                true,
+                            ),
+                        }
+                    }
+                }
             }
         }
     }
@@ -1302,9 +1347,14 @@ impl eframe::App for App {
             self.refresh_running();
         }
         if let Some(at) = self.launching_at {
-            if at.elapsed() > Duration::from_secs(120) {
+            if at.elapsed() > Duration::from_secs(180) {
                 self.launching_at = None;
-                if self.settings.auto_revert && self.backup {
+                // CS2 may have appeared between watcher polls; never roll
+                // back a session that is actually live.
+                if !processes::is_running("cs2.exe")
+                    && self.settings.auto_revert
+                    && self.backup
+                {
                     self.restore_session();
                 }
                 self.toast(
@@ -1338,9 +1388,11 @@ impl Drop for App {
     fn drop(&mut self) {
         self.watching.store(false, Ordering::Relaxed);
         if self.settings.auto_revert && (!self.applied.is_empty() || self.backup) {
-            if self.in_game {
+            if self.in_game || self.launching_at.is_some() {
                 // Closing Slate mid-session must not strand the system: a tiny
                 // helper waits for cs2.exe to exit, then rolls everything back.
+                // Same while Steam is still launching: restoring now would
+                // undo the session before the game even exists.
                 spawn_revert_helper();
             } else {
                 let _ = store::restore_all();
@@ -1381,7 +1433,7 @@ fn spawn_watcher(tx: Sender<Msg>, flag: Arc<AtomicBool>) {
                 let _ = tx.send(Msg::Cs2Stopped);
             }
             was = now;
-            std::thread::sleep(Duration::from_millis(1600));
+            std::thread::sleep(Duration::from_millis(600));
         }
     });
 }

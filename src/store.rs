@@ -121,11 +121,14 @@ fn raw() -> String {
     fs::read_to_string(file()).unwrap_or_default()
 }
 
-fn append(line: String) {
-    let _ = ensure_dir();
-    if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(file()) {
-        let _ = writeln!(f, "{}", line);
-    }
+fn append(line: String) -> Result<(), String> {
+    ensure_dir().map_err(|e| format!("backup dir: {}", e))?;
+    let mut f = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(file())
+        .map_err(|e| format!("backup file: {}", e))?;
+    writeln!(f, "{}", line).map_err(|e| format!("backup write: {}", e))
 }
 
 fn reg_id(hive: Hive, path: &str, name: &str) -> String {
@@ -138,11 +141,13 @@ fn reg_id(hive: Hive, path: &str, name: &str) -> String {
 }
 
 /// Saves the previous state exactly once per registry value.
-pub fn record(hive: Hive, path: &str, name: &str, prev: Option<&RegValue>) {
+/// Err means the previous state was NOT saved; callers must not apply the
+/// new value in that case, or it could never be rolled back.
+pub fn record(hive: Hive, path: &str, name: &str, prev: Option<&RegValue>) -> Result<(), String> {
     let id = reg_id(hive, path, name);
     let needle = format!("R\t{}\t", id);
     if raw().lines().any(|l| l == needle.trim_end() || l.starts_with(&needle)) {
-        return;
+        return Ok(());
     }
         let line = match prev {
         Some(v) => format!(
@@ -153,29 +158,29 @@ pub fn record(hive: Hive, path: &str, name: &str, prev: Option<&RegValue>) {
         ),
         None => format!("R\t{}\tA", id),
     };
-    append(line);
+    append(line)
 }
 
-pub fn record_flag(flag: &str) {
+pub fn record_flag(flag: &str) -> Result<(), String> {
     let needle = format!("F\t{}", flag);
     if raw()
         .lines()
         .any(|l| l == needle || l.starts_with(&format!("{}\t", needle)))
     {
-        return;
+        return Ok(());
     }
-    append(needle);
+    append(needle)
 }
 
-pub fn record_flag_value(flag: &str, value: &str) {
+pub fn record_flag_value(flag: &str, value: &str) -> Result<(), String> {
     let needle = format!("F\t{}", flag);
     if raw()
         .lines()
         .any(|l| l == needle || l.starts_with(&format!("{}\t", needle)))
     {
-        return;
+        return Ok(());
     }
-    append(format!("{}\t{}", needle, value));
+    append(format!("{}\t{}", needle, value))
 }
 
 pub fn has_flag(flag: &str) -> bool {
@@ -271,17 +276,23 @@ pub fn restore_all() -> (usize, Vec<String>) {
                             failed.push(e_entry(hive, path, name, existed, vtype, data));
                         }
                     }
-                } else if let Ok(k) = hive.root().open_subkey_with_flags(path, KEY_SET_VALUE) {
-                    match k.delete_value(name) {
-                        Ok(_) => ok += 1,
+                } else {
+                    match hive.root().open_subkey_with_flags(path, KEY_SET_VALUE) {
+                        Ok(k) => match k.delete_value(name) {
+                            Ok(_) => ok += 1,
+                            Err(ref e) if e.kind() == std::io::ErrorKind::NotFound => ok += 1,
+                            Err(e) => {
+                                errors.push(format!("{} {}\\{} -> {}", hive.tag(), path, name, e));
+                                failed.push(e_entry(hive, path, name, existed, vtype, data));
+                            }
+                        },
+                        // Key itself is gone: the value is gone with it.
                         Err(ref e) if e.kind() == std::io::ErrorKind::NotFound => ok += 1,
                         Err(e) => {
                             errors.push(format!("{} {}\\{} -> {}", hive.tag(), path, name, e));
                             failed.push(e_entry(hive, path, name, existed, vtype, data));
                         }
                     }
-                } else {
-                    ok += 1;
                 }
             }
             Entry::Flag { name, value } => {

@@ -45,28 +45,56 @@ pub fn install(cs2: &Path) -> Result<(), String> {
     if !dir.is_dir() {
         return Err("videos folder not found".into());
     }
-    let mut wrote = 0usize;
+    let mut swapped: Vec<PathBuf> = Vec::new();
     for (name, bytes) in ASSETS {
         let path = dir.join(name);
         if !path.exists() {
             continue;
         }
         let backup = backup_of(&path);
-        if !backup.exists() {
-            fs::copy(&path, &backup).map_err(|e| format!("{} backup: {}", name, e))?;
+        let slot = fs::read(&path).unwrap_or_default();
+        if slot == bytes {
+            // Already our clip (earlier run). Backup stays untouched.
+            swapped.push(path);
+            continue;
+        }
+        if backup.exists() {
+            // Slot differs from both our clip and the backup: the game was
+            // updated underneath us. Refresh the backup from the live slot
+            // instead of resurrecting a stale original on restore.
+            let bak = fs::read(&backup).unwrap_or_default();
+            if bak != slot {
+                if let Err(e) = fs::copy(&path, &backup) {
+                    rollback(&swapped);
+                    return Err(format!("{} backup: {}", name, e));
+                }
+            }
+        } else if let Err(e) = fs::copy(&path, &backup) {
+            rollback(&swapped);
+            return Err(format!("{} backup: {}", name, e));
         }
         if let Err(e) = fs::write(&path, bytes) {
-            // Never leave the slot half-done: put the original back right away.
+            // Never leave the slot half-done: put the originals back,
+            // including assets swapped earlier in this loop.
             let _ = fs::copy(&backup, &path);
+            rollback(&swapped);
             return Err(format!("{} write: {}", name, e));
         }
-        wrote += 1;
+        swapped.push(path);
     }
-    if wrote == 0 {
+    if swapped.is_empty() {
         return Err("intro files missing".into());
     }
-    store::record_flag("INTRO");
+    // The .slate-orig files themselves are the record; a failed flag write
+    // loses nothing.
+    let _ = store::record_flag("INTRO");
     Ok(())
+}
+
+fn rollback(swapped: &[PathBuf]) {
+    for path in swapped {
+        let _ = fs::copy(backup_of(path), path);
+    }
 }
 
 /// Puts the originals back. Returns how many files were restored.

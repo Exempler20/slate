@@ -140,7 +140,8 @@ fn put(hive: Hive, path: &str, name: &str, bytes: Vec<u8>, vtype: RegType) -> Re
         .create_subkey(path)
         .map_err(|e| format!("{}: {}", path, e))?;
     let prev = k.get_raw_value(name).ok();
-    store::record(hive, path, name, prev.as_ref());
+    // No backup, no write: an unrecorded change could never be rolled back.
+    store::record(hive, path, name, prev.as_ref())?;
     k.set_raw_value(name, &RegValue { bytes, vtype })
         .map_err(|e| format!("{}: {}", name, e))
 }
@@ -155,10 +156,14 @@ fn string(hive: Hive, path: &str, name: &str, v: &str) -> Result<(), String> {
 
 pub fn regtype(v: u32) -> RegType {
     match v {
+        0 => REG_NONE,
         2 => REG_EXPAND_SZ,
         3 => REG_BINARY,
         4 => REG_DWORD,
+        5 => REG_DWORD_BIG_ENDIAN,
+        6 => REG_LINK,
         7 => REG_MULTI_SZ,
+        11 => REG_QWORD,
         _ => REG_SZ,
     }
 }
@@ -239,39 +244,46 @@ pub fn apply(self, cs2: Option<&Path>) -> Result<(), String> {
     match self {
         TweakId::PowerPlan => {
             let prev = active_scheme_guid().ok_or("cannot read the active power scheme")?;
-            store::record_flag_value("POWERPLAN", &prev);
+            // Re-applying while already on our scheme must not record the
+            // session scheme as the user's previous one.
+            if !prev.eq_ignore_ascii_case(SESSION_SCHEME) {
+                store::record_flag_value("POWERPLAN", &prev)?;
+            }
 
             // Build a separate scheme so the user's own plans stay untouched.
-            let _ = powercfg(&["/delete", SESSION_SCHEME]);
-            powercfg(&["/duplicatescheme", "SCHEME_MIN", SESSION_SCHEME])?;
-            let _ = powercfg(&[
+            // Delete-first does not work: powercfg refuses to delete the
+            // active scheme, and duplicating onto an existing GUID fails too.
+            if !scheme_exists(SESSION_SCHEME) {
+                powercfg(&["/duplicatescheme", "SCHEME_MIN", SESSION_SCHEME])?;
+            }
+            powercfg(&[
                 "/setacvalueindex",
                 SESSION_SCHEME,
                 "SUB_PROCESSOR",
                 "CPMINCORES",
                 "100",
-            ]);
-            let _ = powercfg(&[
+            ])?;
+            powercfg(&[
                 "/setacvalueindex",
                 SESSION_SCHEME,
                 "SUB_PROCESSOR",
                 "PERFBOOSTMODE",
                 "2",
-            ]);
-            let _ = powercfg(&[
+            ])?;
+            powercfg(&[
                 "/setacvalueindex",
                 SESSION_SCHEME,
                 "SUB_PCIEXPRESS",
                 "ASPM",
                 "0",
-            ]);
-            let _ = powercfg(&[
+            ])?;
+            powercfg(&[
                 "/setacvalueindex",
                 SESSION_SCHEME,
                 USB_SUSPEND_SUB,
                 USB_SUSPEND_SET,
                 "0",
-            ]);
+            ])?;
             powercfg(&["/setactive", SESSION_SCHEME])?;
             Ok(())
         }
@@ -348,13 +360,21 @@ pub fn apply(self, cs2: Option<&Path>) -> Result<(), String> {
             let exe = cs2.ok_or("cs2.exe not found")?;
             let root = game_root(exe).ok_or("unexpected cs2.exe layout")?;
             if defender_excluded(&root) {
+                // Heal an exclusion left behind without its backup flag
+                // (crash between Add-MpPreference and recording).
+                if !store::has_flag("MPEXCL") {
+                    store::record_flag_value("MPEXCL", &root)?;
+                }
                 return Ok(());
             }
+            // Record first: if recording fails nothing is excluded, and if
+            // adding fails afterwards the recorded path is a harmless no-op
+            // on restore.
+            store::record_flag_value("MPEXCL", &root)?;
             powershell(&format!(
                 "Add-MpPreference -ExclusionPath \"{}\" -ErrorAction Stop",
                 root
             ))?;
-            store::record_flag_value("MPEXCL", &root);
             Ok(())
         }
     }
@@ -366,15 +386,23 @@ pub fn active(self, cs2: Option<&Path>) -> bool {
             .map(|g| g.eq_ignore_ascii_case(SESSION_SCHEME))
             .unwrap_or(false),
         TweakId::GameDvr => get_dword(Hive::Hkcu, GAME_DVR, "GameDVR_Enabled") == Some(0)
-            && get_dword(Hive::Hkcu, GAME_DVR2, "AppCaptureEnabled") == Some(0),
+            && get_dword(Hive::Hkcu, GAME_DVR2, "AppCaptureEnabled") == Some(0)
+            && get_dword(Hive::Hkcu, GAME_DVR2, "HistoricalCaptureEnabled") == Some(0),
         TweakId::SystemProfile => {
             get_dword(Hive::Hklm, SYSTEM_PROFILE, "SystemResponsiveness") == Some(10)
+                && get_dword(Hive::Hklm, SYSTEM_PROFILE, "NetworkThrottlingIndex")
+                    == Some(0xFFFF_FFFF)
         }
         TweakId::PrioritySeparation => {
             get_dword(Hive::Hklm, PRIORITY_CONTROL, "Win32PrioritySeparation") == Some(26)
         }
         TweakId::Mmcss => {
-            get_str(Hive::Hklm, MMCSS_GAMES, "Scheduling Category").as_deref() == Some("High")
+            get_dword(Hive::Hklm, MMCSS_GAMES, "GPU Priority") == Some(8)
+                && get_dword(Hive::Hklm, MMCSS_GAMES, "Priority") == Some(6)
+                && get_str(Hive::Hklm, MMCSS_GAMES, "Scheduling Category").as_deref()
+                    == Some("High")
+                && get_str(Hive::Hklm, MMCSS_GAMES, "SFIO Priority").as_deref() == Some("High")
+                && get_dword(Hive::Hklm, MMCSS_GAMES, "Clock Rate") == Some(10000)
         }
         TweakId::FullscreenOpt => cs2
             .and_then(|p| get_str(Hive::Hkcu, LAYERS, &p.to_string_lossy()))
@@ -383,14 +411,20 @@ pub fn active(self, cs2: Option<&Path>) -> bool {
         TweakId::GpuPrefs => cs2
             .and_then(|p| get_str(Hive::Hkcu, GPU_KEY, &p.to_string_lossy()))
             .map(|v| v.contains("GpuPreference=2"))
-            .unwrap_or(false),
-        TweakId::MouseAccel => get_str(Hive::Hkcu, MOUSE, "MouseSpeed").as_deref() == Some("0"),
+            .unwrap_or(false)
+            && get_str(Hive::Hkcu, GPU_KEY, "DirectXUserGlobalSettings")
+                .map(|v| v.contains("SwapEffectUpgradeEnable=1"))
+                .unwrap_or(false),
+        TweakId::MouseAccel => get_str(Hive::Hkcu, MOUSE, "MouseSpeed").as_deref() == Some("0")
+            && get_str(Hive::Hkcu, MOUSE, "MouseThreshold1").as_deref() == Some("0")
+            && get_str(Hive::Hkcu, MOUSE, "MouseThreshold2").as_deref() == Some("0"),
         TweakId::Hags => get_dword(Hive::Hklm, GRAPHICS, "HwSchMode") == Some(2),
         TweakId::PowerThrottling => {
             get_dword(Hive::Hklm, POWER_THROTTLE, "PowerThrottlingOff") == Some(1)
         }
         TweakId::GameMode => {
             get_dword(Hive::Hkcu, GAME_BAR, "AutoGameModeEnabled") == Some(0)
+                && get_dword(Hive::Hkcu, GAME_BAR, "AllowAutoGameMode") == Some(0)
         }
         TweakId::DefenderExcl => cs2
             .and_then(game_root)
@@ -430,14 +464,38 @@ pub fn active_scheme_guid() -> Option<String> {
     guid_in(&String::from_utf8_lossy(&out.stdout))
 }
 
+fn scheme_exists(guid: &str) -> bool {
+    let out = Command::new("powercfg")
+        .args(["/list"])
+        .creation_flags(0x0800_0000)
+        .output();
+    match out {
+        Ok(o) => String::from_utf8_lossy(&o.stdout)
+            .to_ascii_lowercase()
+            .contains(&guid.to_ascii_lowercase()),
+        Err(_) => false,
+    }
+}
+
 /// Returns to the scheme that was active before the session and drops ours.
 pub fn restore_power_plan(prev: &str) -> Result<(), String> {
-    let target = if prev.eq_ignore_ascii_case("SCHEME_BALANCED") {
+    let target = if prev.eq_ignore_ascii_case("SCHEME_BALANCED")
+        || prev.eq_ignore_ascii_case(SESSION_SCHEME)
+    {
         "SCHEME_BALANCED"
     } else {
         prev
     };
-    let r = powercfg(&["/setactive", target]);
+    let r = match powercfg(&["/setactive", target]) {
+        Ok(()) => Ok(()),
+        // The recorded previous scheme no longer exists. Balanced is the
+        // sane floor; failing here would strand the user on ours forever
+        // because the session scheme cannot be deleted while active.
+        Err(e) => match powercfg(&["/setactive", "SCHEME_BALANCED"]) {
+            Ok(()) => Ok(()),
+            Err(_) => Err(e),
+        },
+    };
     let _ = powercfg(&["/delete", SESSION_SCHEME]);
     r
 }
@@ -471,6 +529,13 @@ pub fn uptime_secs() -> u64 {
 
 /// Restarts the desktop compositor. Windows starts it again on its own.
 /// Open windows survive; the screen flickers once.
+pub fn refresh_dwm_async() {
+    std::thread::spawn(|| {
+        let _ = refresh_dwm();
+        std::thread::sleep(std::time::Duration::from_millis(800));
+    });
+}
+
 pub fn refresh_dwm() -> Result<(), String> {
     let out = Command::new("taskkill")
         .args(["/F", "/IM", "dwm.exe"])

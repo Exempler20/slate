@@ -46,6 +46,31 @@ pub fn spawn_star_fetch(tx: Sender<Msg>) {
 fn parse_stars(body: &str) -> Option<u32> {
     const KEY: &str = "\"stargazers_count\":";
     let rest = body.split_once(KEY)?.1.trim_start();
-    let end = rest.find(|c: char| !c.is_ascii_digit())?;
+    // A body ending exactly at the digits has no trailing non-digit.
+    let end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
     rest[..end].parse().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_stars;
+
+    #[test]
+    fn parses_count_with_trailing_json() {
+        assert_eq!(
+            parse_stars("{\"stargazers_count\":42,\"watchers_count\":1}"),
+            Some(42)
+        );
+    }
+
+    #[test]
+    fn parses_count_at_end_of_body() {
+        assert_eq!(parse_stars("{\"stargazers_count\":7}"), Some(7));
+        assert_eq!(parse_stars("{\"stargazers_count\":7"), Some(7));
+    }
+
+    #[test]
+    fn missing_key_is_none() {
+        assert_eq!(parse_stars("{}"), None);
+    }
 }

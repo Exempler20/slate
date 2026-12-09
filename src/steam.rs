@@ -33,20 +33,28 @@ pub fn steam_root() -> Option<PathBuf> {
     None
 }
 
+fn library_path_value(line: &str) -> Option<String> {
+    let t = line.trim();
+    if !t.starts_with("\"path\"") {
+        return None;
+    }
+    // `"path"  "C:\Steam"` splits to ["", "path", "\t\t", value, ""].
+    // The value is the fourth field; nth(1) after one next() lands on the
+    // whitespace separator and silently drops every secondary library.
+    let value = t.split('"').nth(3)?;
+    if value.is_empty() {
+        return None;
+    }
+    Some(value.replace("\\\\", "\\"))
+}
+
 fn library_roots(root: &Path) -> Vec<PathBuf> {
     let mut out = vec![root.to_path_buf()];
     let vdf = root.join("steamapps\\libraryfolders.vdf");
     if let Ok(text) = fs::read_to_string(vdf) {
         for line in text.lines() {
-            let t = line.trim();
-            if !t.starts_with("\"path\"") {
-                continue;
-            }
-            let mut parts = t.split('"');
-            parts.next();
-            let value = parts.nth(1).unwrap_or("");
-            if !value.is_empty() {
-                let p = PathBuf::from(value.replace("\\\\", "\\"));
+            if let Some(value) = library_path_value(line) {
+                let p = PathBuf::from(value);
                 if p.exists() && !out.contains(&p) {
                     out.push(p);
                 }
@@ -234,12 +242,24 @@ fn escape(v: &str) -> String {
 /// Rewrites `Software/Valve/Steam/apps/<id>/LaunchOptions` without touching the rest of the file.
 pub fn set_launch_options(text: &str, app_id: &str, value: &str) -> Option<String> {
     let toks = lex(text);
-    let apps = find_key(&toks, 0, toks.len(), "apps")?;
-    let apps_open = apps + 1;
-    if toks.get(apps_open)?.k != K::Open {
-        return None;
+    // "apps" sits five levels deep:
+    // UserLocalConfigStore/Software/Valve/Steam/apps/<id>. find_key only
+    // matches at the depth it starts from, so walk down level by level.
+    let mut from = 0usize;
+    let mut to = toks.len();
+    let mut apps_range = None;
+    for key in ["UserLocalConfigStore", "Software", "Valve", "Steam", "apps"] {
+        let idx = find_key(&toks, from, to, key)?;
+        let open = idx + 1;
+        if toks.get(open)?.k != K::Open {
+            return None;
+        }
+        let close = matching(&toks, open)?;
+        apps_range = Some((open, close));
+        from = open + 1;
+        to = close;
     }
-    let apps_close = matching(&toks, apps_open)?;
+    let (apps_open, apps_close) = apps_range?;
 
     let app = find_key(&toks, apps_open + 1, apps_close, app_id)?;
     let app_open = app + 1;
@@ -305,10 +325,27 @@ pub fn cfg_path(cs2: &Path) -> Option<PathBuf> {
     Some(game.join("csgo\\cfg\\slate.cfg"))
 }
 
+/// Header every cfg we write starts with; used to tell our file apart from
+/// a user's own slate.cfg that happened to exist before the first run.
+const CFG_HEADER: &str = "// slate - written for this session";
+
+fn user_cfg_backup(path: &Path) -> PathBuf {
+    path.with_extension("cfg.slate-bak")
+}
+
 pub fn write_cfg(cs2: &Path, body: &str) -> Result<PathBuf, String> {
     let path = cfg_path(cs2).ok_or("unexpected cs2.exe layout")?;
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    // Never destroy a pre-existing user file: stash it, restore puts it back.
+    if path.exists() {
+        let ours = fs::read_to_string(&path)
+            .map(|t| t.starts_with(CFG_HEADER))
+            .unwrap_or(false);
+        if !ours {
+            let _ = fs::copy(&path, user_cfg_backup(&path));
+        }
     }
     fs::write(&path, body).map_err(|e| e.to_string())?;
     Ok(path)
@@ -316,7 +353,12 @@ pub fn write_cfg(cs2: &Path, body: &str) -> Result<PathBuf, String> {
 
 pub fn remove_cfg(cs2: &Path) {
     if let Some(path) = cfg_path(cs2) {
-        let _ = fs::remove_file(path);
+        let _ = fs::remove_file(&path);
+        let bak = user_cfg_backup(&path);
+        if bak.exists() {
+            let _ = fs::copy(&bak, &path);
+            let _ = fs::remove_file(&bak);
+        }
     }
 }
 
@@ -348,4 +390,37 @@ pub fn launch(args: &str) -> Result<(), String> {
         .spawn()
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn library_path_value_reads_second_field() {
+        let line = "\t\t\"path\"\t\t\"D:\\\\SteamLibrary\"";
+        assert_eq!(library_path_value(line).as_deref(), Some("D:\\SteamLibrary"));
+        let line = "\"path\" \"C:\\\\Program Files (x86)\\\\Steam\"";
+        assert_eq!(
+            library_path_value(line).as_deref(),
+            Some("C:\\Program Files (x86)\\Steam")
+        );
+        assert_eq!(library_path_value("\t\t\"label\"\t\t\"\""), None);
+        assert_eq!(library_path_value("\"path\"\t\t\"\""), None);
+    }
+
+    const LOCALCONFIG: &str = "\"UserLocalConfigStore\"\n{\n\t\"Software\"\n\t{\n\t\t\"Valve\"\n\t\t{\n\t\t\t\"Steam\"\n\t\t\t{\n\t\t\t\t\"apps\"\n\t\t\t\t{\n\t\t\t\t\t\"730\"\n\t\t\t\t\t{\n\t\t\t\t\t\t\"LaunchOptions\"\t\t\"-old\"\n\t\t\t\t\t}\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t}\n}\n";
+
+    #[test]
+    fn set_launch_options_replaces_nested_value() {
+        let out = set_launch_options(LOCALCONFIG, "730", "-novid -high").unwrap();
+        assert!(out.contains("\"-novid -high\""));
+        assert!(!out.contains("-old"));
+    }
+
+    #[test]
+    fn set_launch_options_missing_app_is_none() {
+        assert!(set_launch_options(LOCALCONFIG, "440", "-x").is_none());
+        assert!(set_launch_options("\"nothing\"\n{\n}\n", "730", "-x").is_none());
+    }
 }

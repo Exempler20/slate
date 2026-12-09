@@ -20,6 +20,11 @@ fn main() -> eframe::Result<()> {
         revert_on_exit();
         return Ok(());
     }
+    // Second instance would fight over settings.ini and backup.db with stale
+    // in-memory state. Fail open: any mutex error lets the app start anyway.
+    if !acquire_single_instance() {
+        return Ok(());
+    }
 
     let mut viewport = egui::ViewportBuilder::default()
         .with_inner_size([980.0, 690.0])
@@ -46,8 +51,7 @@ fn main() -> eframe::Result<()> {
 /// Waits for cs2.exe to leave, then rolls the system back even though
 /// the UI is gone. Inherits the elevated token, so no extra prompt.
 fn revert_on_exit() {
-    use std::time::{Duration, Instant};
-    let started = Instant::now();
+    use std::time::Duration;
 
     for _ in 0..30 {
         if processes::running_pid("cs2.exe").is_some() {
@@ -56,10 +60,9 @@ fn revert_on_exit() {
         std::thread::sleep(Duration::from_secs(2));
     }
 
+    // No time cap: restoring mid-match after N hours is worse than waiting.
+    // The helper exits as soon as the game does.
     while processes::running_pid("cs2.exe").is_some() {
-        if started.elapsed() > Duration::from_secs(12 * 3600) {
-            break;
-        }
         std::thread::sleep(Duration::from_secs(2));
     }
     std::thread::sleep(Duration::from_secs(2));
@@ -72,4 +75,31 @@ fn revert_on_exit() {
         steam::remove_cfg(&cs2);
     }
     intro::restore_any();
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn CreateMutexW(
+        attrs: *mut core::ffi::c_void,
+        initial_owner: i32,
+        name: *const u16,
+    ) -> *mut core::ffi::c_void;
+    fn GetLastError() -> u32;
+}
+
+/// True when this process is the only Slate instance (or the check could
+/// not be performed). The returned handle is deliberately never closed:
+/// the mutex lives as long as the process does.
+fn acquire_single_instance() -> bool {
+    const ERROR_ALREADY_EXISTS: u32 = 183;
+    let name: Vec<u16> = "Local\\SlateSingleInstance"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let handle = unsafe { CreateMutexW(std::ptr::null_mut(), 0, name.as_ptr()) };
+    if handle.is_null() {
+        return true;
+    }
+    let err = unsafe { GetLastError() };
+    err != ERROR_ALREADY_EXISTS
 }
