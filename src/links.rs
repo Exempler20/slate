@@ -6,10 +6,10 @@ use std::sync::mpsc::Sender;
 
 use crate::msg::Msg;
 
-pub const REPO: &str = "https://github.com/ofj82/slate";
-pub const STAR: &str = "https://github.com/ofj82/slate/stargazers";
+pub const REPO: &str = "https://github.com/Exempler20/slate";
+pub const STAR: &str = "https://github.com/Exempler20/slate/stargazers";
 
-const REPO_API: &str = "https://api.github.com/repos/ofj82/slate";
+const REPO_API: &str = "https://api.github.com/repos/Exempler20/slate";
 
 /// Opens a URL in the default browser without a console flash.
 pub fn open(url: &str) {
