@@ -49,10 +49,9 @@ pub enum TweakId {
     Hags,
     PowerThrottling,
     GameMode,
-    DefenderExcl,
 }
 
-pub const ALL: [TweakId; 12] = [
+pub const ALL: [TweakId; 11] = [
     TweakId::PowerPlan,
     TweakId::GameDvr,
     TweakId::SystemProfile,
@@ -64,7 +63,6 @@ pub const ALL: [TweakId; 12] = [
     TweakId::Hags,
     TweakId::PowerThrottling,
     TweakId::GameMode,
-    TweakId::DefenderExcl,
 ];
 
 impl TweakId {
@@ -77,7 +75,7 @@ impl TweakId {
             | TweakId::Mmcss
             | TweakId::MouseAccel => Group::Latency,
             TweakId::Hags | TweakId::PowerThrottling | TweakId::GameMode => Group::Windows,
-            TweakId::FullscreenOpt | TweakId::GpuPrefs | TweakId::DefenderExcl => Group::Gpu,
+            TweakId::FullscreenOpt | TweakId::GpuPrefs => Group::Gpu,
         }
     }
 
@@ -90,10 +88,7 @@ impl TweakId {
     }
 
     pub fn needs_cs2(self) -> bool {
-        matches!(
-            self,
-            TweakId::FullscreenOpt | TweakId::GpuPrefs | TweakId::DefenderExcl
-        )
+        matches!(self, TweakId::FullscreenOpt | TweakId::GpuPrefs)
     }
 
     pub fn key(self) -> &'static str {
@@ -109,7 +104,6 @@ impl TweakId {
             TweakId::Hags => "hags",
             TweakId::PowerThrottling => "power_throttling",
             TweakId::GameMode => "game_mode",
-            TweakId::DefenderExcl => "defender",
         }
     }
 
@@ -206,12 +200,9 @@ fn powershell(cmd: &str) -> Result<(), String> {
     }
 }
 
-/// Folder that holds game/, csgo/ and the binaries, excluded as a whole.
-fn game_root(cs2: &Path) -> Option<String> {
-    let p = cs2.parent()?.parent()?.parent()?;
-    Some(p.to_string_lossy().trim_end_matches('\\').to_string())
-}
-
+/// Legacy cleanup only: builds before 1.0.1 added a Defender exclusion.
+ /// Restoring an old backup.db still has to remove it. Nothing adds
+/// exclusions anymore.
 pub fn defender_excluded(path: &str) -> bool {
     let Ok(k) = Hive::Hklm.root().open_subkey(DEFENDER_EXCL) else {
         return false;
@@ -356,27 +347,6 @@ pub fn apply(self, cs2: Option<&Path>) -> Result<(), String> {
             dword(Hive::Hkcu, GAME_BAR, "AllowAutoGameMode", 0)?;
             dword(Hive::Hkcu, GAME_BAR, "AutoGameModeEnabled", 0)
         }
-        TweakId::DefenderExcl => {
-            let exe = cs2.ok_or("cs2.exe not found")?;
-            let root = game_root(exe).ok_or("unexpected cs2.exe layout")?;
-            if defender_excluded(&root) {
-                // Heal an exclusion left behind without its backup flag
-                // (crash between Add-MpPreference and recording).
-                if !store::has_flag("MPEXCL") {
-                    store::record_flag_value("MPEXCL", &root)?;
-                }
-                return Ok(());
-            }
-            // Record first: if recording fails nothing is excluded, and if
-            // adding fails afterwards the recorded path is a harmless no-op
-            // on restore.
-            store::record_flag_value("MPEXCL", &root)?;
-            powershell(&format!(
-                "Add-MpPreference -ExclusionPath \"{}\" -ErrorAction Stop",
-                root
-            ))?;
-            Ok(())
-        }
     }
 }
 
@@ -426,10 +396,6 @@ pub fn active(self, cs2: Option<&Path>) -> bool {
             get_dword(Hive::Hkcu, GAME_BAR, "AutoGameModeEnabled") == Some(0)
                 && get_dword(Hive::Hkcu, GAME_BAR, "AllowAutoGameMode") == Some(0)
         }
-        TweakId::DefenderExcl => cs2
-            .and_then(game_root)
-            .map(|root| defender_excluded(&root))
-            .unwrap_or(false),
     }
 }
 }

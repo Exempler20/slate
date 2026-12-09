@@ -1587,7 +1587,6 @@ fn tweak_name(l: Lang, id: TweakId) -> &'static str {
         TweakId::Hags => t(l, "Аппаратное планирование GPU (HAGS)", "Hardware GPU scheduling (HAGS)"),
         TweakId::PowerThrottling => t(l, "Отключение power throttling", "Power throttling off"),
         TweakId::GameMode => t(l, "Игровой режим Windows выключен", "Windows Game Mode off"),
-        TweakId::DefenderExcl => t(l, "Папка игры вне антивируса", "Game folder excluded from Defender"),
     }
 }
 
@@ -1647,11 +1646,6 @@ fn tweak_desc(l: Lang, id: TweakId) -> &'static str {
             l,
             "Снимает приоритеты игрового режима и его оверлей.",
             "Drops Game Mode scheduling and its overlay.",
-        ),
-        TweakId::DefenderExcl => t(
-            l,
-            "Defender не сканирует папку игры. Меньше рывков при подгрузке карт.",
-            "Defender skips the game folder. Fewer hitches while maps load.",
         ),
     }
 }

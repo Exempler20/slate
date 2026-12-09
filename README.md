@@ -15,7 +15,7 @@
 
 Slate запускает CS2 через Steam и на время игры приводит Windows в собранное состояние. После закрытия игры возвращает систему ровно к тому виду, который был до запуска.
 
-- 12 системных настроек: питание, планировщик, MMCSS, Game DVR, FSO, GPU preference, Defender.
+- 11 системных настроек: питание, планировщик, MMCSS, Game DVR, FSO, GPU preference.
 - Пишет `slate.cfg` рядом с конфигами игры. Твой `autoexec.cfg` не трогается.
 - Снимает оверлеи и захват перед стартом: RTSS, Wallpaper Engine, Game Bar, Discord overlay.
 - Подменяет интро CS2 на короткую заставку Slate. Файлы Valve возвращаются после сессии.
@@ -56,7 +56,6 @@ Slate запускает CS2 через Steam и на время игры при
 | HAGS | включён, нужна перезагрузка |
 | Power throttling | выключен |
 | Игровой режим Windows | выключен |
-| Папка игры в Defender | исключена на время сессии |
 
 ## Как это устроено
 
@@ -108,7 +107,7 @@ A session-scoped tuner for Counter-Strike 2. Input latency, frametime, clean bac
 
 Slate launches CS2 through Steam and brings Windows into a prepared state for the duration of the game. When the game closes, every recorded value goes back to what it was before launch.
 
-- 12 system tweaks: power plan, scheduler, MMCSS, Game DVR, fullscreen optimization, GPU preference, Defender.
+- 11 system tweaks: power plan, scheduler, MMCSS, Game DVR, fullscreen optimization, GPU preference.
 - Writes `slate.cfg` next to the game configs. Your `autoexec.cfg` is never modified.
 - Clears overlays and capture tools before launch: RTSS, Wallpaper Engine, Game Bar, Discord overlay.
 - Swaps the CS2 intro for a short Slate clip. Valve files return after the session.
@@ -142,7 +141,6 @@ Nothing is permanent. If Slate is closed mid-session, a small helper waits for C
 | HAGS | on, reboot required |
 | Power throttling | off |
 | Windows Game Mode | off |
-| Defender game folder | excluded for the session |
 
 ### How it works
 
